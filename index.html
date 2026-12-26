@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Teleprompter</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Teleprompter">
+<meta name="claude:search" content="Teleprompter para celular em português. A pessoa cola o texto, ajusta velocidade e tamanho da letra e lê enquanto o texto rola sozinho. Tela escura com letras grandes e modo espelhado.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f4f6f8;--fg:#14202b;--box:#fff;--line:#c5ced6;--acc:#1d5fa8;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e151c;--fg:#eef2f5;--box:#18222c;--line:#34434f;--acc:#7db8f5;--on:#08131f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e151c;--fg:#eef2f5;--box:#18222c;--line:#34434f;--acc:#7db8f5;--on:#08131f;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:20px}
+h1{margin:0 0 12px;font-size:28px}
+textarea{width:100%;height:42vh;padding:12px;font:inherit;background:var(--box);color:var(--fg);border:1px solid var(--line);border-radius:10px}
+label{display:block;margin-top:14px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+button{font:inherit;font-weight:600;padding:12px 16px;border-radius:10px;border:1px solid var(--line);background:var(--box);color:var(--fg)}
+#go{width:100%;margin-top:18px;background:var(--acc);color:var(--on);border:0}
+#stage{position:fixed;inset:0;background:#000;color:#fff;display:none;z-index:5}
+#scroll{position:absolute;inset:0;overflow-y:auto;padding:45vh 20px 70vh}
+#text{white-space:pre-wrap;overflow-wrap:break-word;font-weight:600;line-height:1.4;text-align:center}
+.mirror{transform:scaleX(-1)}
+#bar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(0,0,0,.8)}
+#bar button{background:#222;color:#fff;border-color:#444;padding:10px 14px}
+#count{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:120px;pointer-events:none;text-shadow:0 0 20px #000}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:none}
+#stage.cam #cam{display:block}
+#stage.cam #scroll{bottom:auto;height:45%;padding:12vh 20px 30vh;background:rgba(0,0,0,.45);text-shadow:0 0 6px #000}
+#bar{flex-wrap:wrap}
+#bar #rec{background:#c62828;border-color:#c62828}
+#msg{position:absolute;left:16px;right:16px;top:52%;text-align:center;background:rgba(0,0,0,.75);border-radius:8px}
+#msg:empty{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>Teleprompter</h1>
+<p id="off" role="status">Preparando o modo sem internet…</p>
+<textarea id="src" aria-label="Seu texto" placeholder="Cole aqui o seu texto"></textarea>
+<label>Velocidade <input id="speed" type="range" min="10" max="150" value="45"></label>
+<label>Tamanho da letra <input id="size" type="range" min="24" max="72" value="40"></label>
+<label><input id="mir" type="checkbox"> Espelhar (para vidro refletor)</label>
+<button id="go">Começar a leitura</button>
+<button id="film" style="width:100%;margin-top:10px">Gravar vídeo com a câmera</button>
+<p>Na leitura, toque no texto para pausar ou continuar.</p>
+</main>
+<div id="stage">
+<video id="cam" autoplay muted playsinline></video>
+<div id="scroll"><div id="text"></div></div>
+<div id="count"></div>
+<p id="msg" role="status"></p>
+<div id="bar"><button id="rec" hidden>Gravar</button><button id="keep" hidden>Salvar vídeo</button><button id="slow">Mais lento</button><button id="play">Pausar</button><button id="fast">Mais rápido</button><button id="exit">Sair</button></div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let on=false,pos=0,last=0,timer=null,lock=null;
+try{const s=JSON.parse(localStorage.getItem('tp')||'{}');if(s.t)src.value=s.t;if(s.v)speed.value=s.v;if(s.f)size.value=s.f}catch(e){}
+function save(){try{localStorage.setItem('tp',JSON.stringify({t:src.value,v:speed.value,f:size.value}))}catch(e){}}
+['src','speed','size'].forEach(i=>$(i).addEventListener('input',save));
+function set(v){on=v;$('play').textContent=v?'Pausar':'Continuar';pos=$('scroll').scrollTop;last=0}
+function stop(){clearInterval(timer);timer=null;$('count').textContent=''}
+function step(t){
+ if(on){if(last){pos+=speed.value*Math.min(t-last,100)/1000;$('scroll').scrollTop=pos}last=t}
+ requestAnimationFrame(step)}
+requestAnimationFrame(step);
+function countdown(){stop();let n=3;$('count').textContent=n;timer=setInterval(()=>{n--;if(n){$('count').textContent=n}else{stop();set(true)}},1000)}
+$('go').onclick=async()=>{
+ if(!src.value.trim()){src.focus();src.placeholder='Cole um texto primeiro';return}
+ $('text').textContent=src.value;$('text').style.fontSize=size.value+'px';
+ $('text').className=mir.checked?'mirror':'';
+ $('stage').style.display='block';$('scroll').scrollTop=0;set(false);countdown();
+ try{lock=await navigator.wakeLock.request('screen')}catch(e){}};
+let stream=null,mr=null,blob=null;
+const msg=t=>$('msg').textContent=t;
+$('film').onclick=async()=>{
+ if(!src.value.trim()){src.focus();src.placeholder='Cole um texto primeiro';return}
+ $('text').textContent=src.value;$('text').style.fontSize=size.value+'px';$('text').className=mir.checked?'mirror':'';
+ $('stage').style.display='block';$('stage').classList.add('cam');$('scroll').scrollTop=0;set(false);msg('Abrindo a câmera…');
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080}},audio:true});
+  $('cam').srcObject=stream;$('rec').hidden=false;msg('');
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+ }catch(e){msg('A câmera não abriu. Permita câmera e microfone nos ajustes do iPhone e tente de novo.')}};
+$('rec').onclick=()=>{
+ if(mr&&mr.state==='recording'){mr.stop();stop();set(false);$('rec').textContent='Gravar';return}
+ try{
+  const parts=[],type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  mr=new MediaRecorder(stream,type?{mimeType:type}:{});
+  mr.ondataavailable=e=>parts.push(e.data);
+  mr.onstop=()=>{blob=new Blob(parts,{type:mr.mimeType});$('keep').hidden=false;msg('Gravação pronta. Salve antes de sair.')};
+  $('keep').hidden=true;msg('');$('scroll').scrollTop=0;set(false);mr.start(1000);$('rec').textContent='Parar';countdown();
+ }catch(e){msg('Este navegador não conseguiu gravar.')}};
+$('keep').onclick=async()=>{
+ const name='video-'+Date.now()+(blob.type.includes('mp4')?'.mp4':'.webm');
+ const file=new File([blob],name,{type:blob.type.split(';')[0]});
+ try{
+  if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});msg('Confira se o vídeo está em Fotos ou Arquivos.')}
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();msg('Confira o vídeo na pasta de downloads.')}
+ }catch(e){msg('Ainda não foi salvo. Toque em Salvar vídeo outra vez.')}};
+function toggle(){if(timer){stop();set(false)}else set(!on)}
+$('play').onclick=toggle;$('scroll').onclick=toggle;
+$('slow').onclick=()=>{speed.value=+speed.value-5;save()};
+$('fast').onclick=()=>{speed.value=+speed.value+5;save()};
+$('exit').onclick=()=>{if(mr&&mr.state==='recording'){$('rec').click();return}
+ if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('stage').classList.remove('cam');$('rec').hidden=$('keep').hidden=true;msg('');stop();set(false);$('stage').style.display='none';try{lock&&lock.release()}catch(e){}};
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>off.textContent='Modo sem internet não ativado.');
+navigator.serviceWorker.ready.then(()=>off.textContent='✓ Pronto para usar sem internet')}
+else off.textContent='Este navegador não funciona sem internet.';
+</script>
+</body>
+</html>
